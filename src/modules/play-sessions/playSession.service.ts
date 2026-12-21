@@ -7,11 +7,17 @@ import { settingsService } from '../settings/settings.service';
 import {
   resolveMaximumSessionHours,
   resolveMinimumBillableMinutes,
+  resolveMultiChildTiers,
 } from '../settings/settings.model';
 import { InvalidPlayPackageError } from '../bills/bill.errors';
 import { auditLogService } from '../audit-logs/auditLog.service';
 import { AuditAction, AuditEntityType } from '../../common/constants/auditActions';
-import { priceSessionBestOf } from '../bills/billCalculator';
+import {
+  isMultiChildDiscountEligible,
+  multiChildPercentage,
+  priceSessionBestOf,
+  type MultiChildTier,
+} from '../bills/billCalculator';
 import { PlaySessionStatus } from '../../common/constants/sessionStatus';
 import { UserRole } from '../../common/constants/roles';
 import { AuthorizationError, InvalidStateError, NotFoundError, ValidationError } from '../../common/errors';
@@ -66,10 +72,12 @@ export function toPublicSession(session: PlaySessionHydrated): PlaySessionPublic
     pricingMode: resolveSessionRate(session).pricingMode,
     graceMinutes: resolveSessionRate(session).graceMinutes,
     tieredPricing: resolveSessionRate(session).tieredPricing,
+    multiChildDiscountEligible: isMultiChildDiscountEligible(session),
     alternativeRates: (session.alternativeRates ?? []).map((alternative) => ({
       ...resolveSessionRate(alternative),
       playPackageId: alternative.playPackageId.toString(),
       packageName: alternative.packageName,
+      multiChildDiscountEligible: isMultiChildDiscountEligible(alternative),
     })),
     customerId: session.customerId ? session.customerId.toString() : null,
     parentName: session.parentName,
@@ -124,18 +132,29 @@ export function quoteSession(
     | 'graceMinutes'
     | 'tieredPricing'
   > &
-    Partial<Pick<PlaySessionHydrated, 'childCount' | 'alternativeRates'>>,
+    Partial<Pick<PlaySessionHydrated, 'childCount' | 'alternativeRates' | 'multiChildDiscountEligible'>>,
   asOf: Date,
-  settings: { minimumBillableMinutes: number; maximumSessionHours: number },
+  settings: {
+    minimumBillableMinutes: number;
+    maximumSessionHours: number;
+    /** The family-discount tiers. Omitted, best price compares list prices only. */
+    multiChildDiscountTiers?: MultiChildTier[];
+  },
 ): SessionQuote {
+  const childCount = resolveChildCount(session);
+
   // Best price: the cheapest of the chosen package and the comparable ones frozen at
   // check-in. With no comparable packages this is exactly the chosen package's price.
+  // Compared after the family discount this ticket would get if checked out on its own;
+  // checking out with brothers and sisters can raise the tier, so the checkout total is
+  // the authority and this stays a preview.
   const { elapsedMinutes, billedMinutes, minimumApplied, breakdown, index, rate, minutesUntilNextCharge } =
     priceSessionBestOf({
       checkInAt: session.checkInAt,
       checkOutAt: asOf,
       rates: resolveSessionRates(session),
       minimumBillableMinutes: settings.minimumBillableMinutes,
+      multiChildPercentage: multiChildPercentage(settings.multiChildDiscountTiers ?? [], childCount),
     });
 
   // An absolute instant rather than a duration, so a board polling every 30 seconds can
@@ -144,8 +163,6 @@ export function quoteSession(
     minutesUntilNextCharge === null
       ? null
       : new Date(asOf.getTime() + minutesUntilNextCharge * MILLISECONDS_PER_MINUTE);
-
-  const childCount = resolveChildCount(session);
 
   return {
     asOf,
@@ -181,6 +198,7 @@ function snapshotRate(pkg: PlayPackageHydrated): SessionAlternativeRate {
     pricingMode: rate.pricingMode,
     graceMinutes: rate.graceMinutes,
     tieredPricing: rate.tieredPricing,
+    multiChildDiscountEligible: isMultiChildDiscountEligible(pkg),
   };
 }
 
@@ -291,6 +309,8 @@ export const playSessionService = {
         graceMinutes: packageRate.graceMinutes,
         // The whole tier table, so a later edit to the package never reprices this child.
         tieredPricing: packageRate.tieredPricing,
+        // Frozen with the price, so excluding a package later never changes this child.
+        multiChildDiscountEligible: packageRate.multiChildDiscountEligible,
         alternativeRates,
         customerId: input.customer?.customerId ? new Types.ObjectId(input.customer.customerId) : null,
         parentName: input.customer?.parentName ?? '',
@@ -378,6 +398,7 @@ export const playSessionService = {
       quote: quoteSession(session, asOf, {
         minimumBillableMinutes: resolveMinimumBillableMinutes(settings),
         maximumSessionHours: resolveMaximumSessionHours(settings),
+        multiChildDiscountTiers: resolveMultiChildTiers(settings),
       }),
     };
   },
@@ -389,6 +410,7 @@ export const playSessionService = {
     const quoteSettings = {
       minimumBillableMinutes: resolveMinimumBillableMinutes(settings),
       maximumSessionHours: resolveMaximumSessionHours(settings),
+      multiChildDiscountTiers: resolveMultiChildTiers(settings),
     };
 
     return {

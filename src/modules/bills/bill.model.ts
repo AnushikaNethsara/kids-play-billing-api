@@ -98,6 +98,15 @@ export interface BillItemSubdocument {
   chosenPlayPackageId: Types.ObjectId | null;
   chosenPackageName: string | null;
   chosenLineTotal: number | null;
+
+  /**
+   * PLAY lines: whether the multi-child discount applies to this line, as the package
+   * charged said when the line was priced (frozen at check-in for a ticket). Optional
+   * because lines from before the setting have no such field; read through
+   * `isMultiChildDiscountEligible`, where absent means eligible. Meaningless on GROUP and
+   * PRODUCT lines, which the discount never touches.
+   */
+  multiChildDiscountEligible?: boolean;
 }
 
 /** One field an admin correction changed, with its value before and after. */
@@ -248,6 +257,8 @@ const billItemSchema = new Schema<BillItemSubdocument>(
     chosenPlayPackageId: { type: Schema.Types.ObjectId, ref: 'PlayPackage', default: null },
     chosenPackageName: { type: String, default: null },
     chosenLineTotal: { type: Number, default: null },
+    // No default: a missing value reads as eligible, so an old line is never changed.
+    multiChildDiscountEligible: { type: Boolean },
   },
   { _id: false },
 );

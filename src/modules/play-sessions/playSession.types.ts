@@ -75,6 +75,8 @@ export interface SessionAlternativeRatePublic {
   pricingMode: SessionPricingMode;
   graceMinutes: number;
   tieredPricing: TieredPricing | null;
+  /** Whether the family discount applies when this rate is charged. */
+  multiChildDiscountEligible: boolean;
 }
 
 export interface PlaySessionPublic {
@@ -95,6 +97,8 @@ export interface PlaySessionPublic {
   graceMinutes: number;
   /** The hourly rates, overtime and rounding of a TIERED_HOURLY session. Null otherwise. */
   tieredPricing: TieredPricing | null;
+  /** Whether the family discount applies to the chosen package, frozen at check-in. */
+  multiChildDiscountEligible: boolean;
   /** Comparable packages frozen at check-in; checkout charges the cheapest. */
   alternativeRates: SessionAlternativeRatePublic[];
   customerId: string | null;

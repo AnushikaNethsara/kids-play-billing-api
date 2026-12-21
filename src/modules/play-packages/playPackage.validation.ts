@@ -94,6 +94,7 @@ export const createPlayPackageSchema = z
     graceMinutes: z.number().int().min(0).max(24 * 60).optional(),
     tieredPricing: tieredPricingInputSchema.optional(),
     priceGroup: priceGroupSchema.optional(),
+    multiChildDiscountEligible: z.boolean().optional(),
     description: z.string().trim().max(500).optional(),
     sortOrder: z.number().int().optional(),
   })
@@ -124,6 +125,7 @@ export const updatePlayPackageSchema = z
     graceMinutes: z.number().int().min(0).max(24 * 60).optional(),
     tieredPricing: tieredPricingInputSchema.optional(),
     priceGroup: priceGroupSchema.optional(),
+    multiChildDiscountEligible: z.boolean().optional(),
     description: z.string().trim().max(500).optional(),
     sortOrder: z.number().int().optional(),
   })

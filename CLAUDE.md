@@ -108,7 +108,10 @@ reports must never recompute from the current `PlayPackage` price.
   discount comes off the PLAY lines first, then the cashier's discount on the rest.
   `discount` = both. `priceDraft` in bill.service.ts snapshots the percentage onto the draft,
   and `completeBill` reuses it. The cashier cap and the above-threshold audit see the manual
-  part only. See `../docs/multi-child-discount.md`.
+  part only. A package with `multiChildDiscountEligible: false` (snapshotted onto the ticket
+  and bill line) is left out of `playBase` but its children still count; checkout works out
+  the bill's percentage before pricing any ticket and passes it to `priceSessionBestOf`,
+  which compares rates after the discount. See `../docs/multi-child-discount.md`.
 - **Discount cap**: `billCalculator.ts#validateDiscountPermission` caps cashiers at
   `BusinessSettings.maximumCashierDiscountPercentage`; admins are uncapped. Discounts
   above that threshold get an audit log entry regardless of role.

@@ -44,6 +44,7 @@ export async function createPlayPackage(overrides: Partial<{
   graceMinutes: number;
   tieredPricing: TieredPricing | null;
   priceGroup: string | null;
+  multiChildDiscountEligible: boolean;
   isActive: boolean;
 }> = {}) {
   return PlayPackageModel.create({
@@ -54,6 +55,7 @@ export async function createPlayPackage(overrides: Partial<{
     graceMinutes: overrides.graceMinutes ?? 0,
     tieredPricing: overrides.tieredPricing ?? null,
     priceGroup: overrides.priceGroup ?? null,
+    multiChildDiscountEligible: overrides.multiChildDiscountEligible ?? true,
     isActive: overrides.isActive ?? true,
     description: '',
     sortOrder: 0,

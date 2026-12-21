@@ -180,6 +180,23 @@ export interface SessionRateSnapshot {
   graceMinutes: number;
   /** The hourly rates, overtime and rounding. Required under TIERED_HOURLY, ignored otherwise. */
   tieredPricing?: TieredPricing | null;
+  /**
+   * Whether the multi-child discount applies to play time charged under this rate. Read
+   * through `isMultiChildDiscountEligible`: absent (every snapshot from before the setting)
+   * means eligible. Does not affect `priceSession` - only which rate best price picks.
+   */
+  multiChildDiscountEligible?: boolean | null;
+}
+
+/**
+ * Whether the multi-child discount applies to a package, rate snapshot or bill line. Only
+ * an explicit `false` excludes: packages, tickets and bill lines saved before the setting
+ * existed have no such field, and were always discounted.
+ */
+export function isMultiChildDiscountEligible(source: {
+  multiChildDiscountEligible?: boolean | null;
+}): boolean {
+  return source.multiChildDiscountEligible !== false;
 }
 
 /** One whole hour charged under TIERED_HOURLY. */
@@ -524,6 +541,9 @@ export function priceSessionForPeriod(params: {
   return { ...duration, breakdown: priceSession(params.rate, duration.billedMinutes) };
 }
 
+/** 100% in basis points: the scale best price compares discounted prices on. */
+const BASIS_POINTS_PER_WHOLE = 10_000;
+
 export interface BestSessionPricing<Rate extends SessionRateSnapshot> extends SessionPricing {
   /** Index into `rates` of the rate charged. 0 means the chosen package was cheapest. */
   index: number;
@@ -546,12 +566,23 @@ export interface BestSessionPricing<Rate extends SessionRateSnapshot> extends Se
  * tie goes to the chosen package, then to the earlier rate, so adding a comparable
  * package never moves a visit that it does not make cheaper. Prices are per child; a
  * family ticket multiplies the winner out, exactly as before.
+ *
+ * **Compared after the multi-child discount.** `multiChildPercentage` is the percentage the
+ * bill this ticket is checked out on gets. It depends only on how many children are on
+ * the bill, never on which package each is charged, so it is known before any rate is
+ * picked. Each rate is then compared at what the family actually pays for it: an eligible
+ * rate less the percentage, a rate excluded from the discount in full. Otherwise a cheaper
+ * excluded package could win on its list price and cost the family more than a discounted
+ * one. Compared in whole basis points, so no rounding enters the choice. A tie on that
+ * goes to the lower list price, then to the earlier rate. With no percentage (0 or
+ * omitted) this is exactly the plain cheapest-list-price rule.
  */
 export function priceSessionBestOf<Rate extends SessionRateSnapshot>(params: {
   checkInAt: Date;
   checkOutAt: Date;
   rates: [Rate, ...Rate[]];
   minimumBillableMinutes: number;
+  multiChildPercentage?: number;
 }): BestSessionPricing<Rate> {
   const priced = params.rates.map((rate) =>
     priceSessionForPeriod({
@@ -562,14 +593,34 @@ export function priceSessionBestOf<Rate extends SessionRateSnapshot>(params: {
     }),
   );
 
+  // What the family pays for one child under each rate, scaled by 10,000 so a percentage
+  // with two decimals stays an integer: lineTotal x (100% - discount) in basis points.
+  const percentage = params.multiChildPercentage;
+  const discountBasisPoints =
+    typeof percentage === 'number' && Number.isFinite(percentage)
+      ? Math.min(Math.max(Math.round(percentage * 100), 0), BASIS_POINTS_PER_WHOLE)
+      : 0;
+  const netOf = (i: number): number =>
+    priced[i].breakdown.lineTotal *
+    (isMultiChildDiscountEligible(params.rates[i])
+      ? BASIS_POINTS_PER_WHOLE - discountBasisPoints
+      : BASIS_POINTS_PER_WHOLE);
+
   let index = 0;
   for (let i = 1; i < priced.length; i += 1) {
-    if (priced[i].breakdown.lineTotal < priced[index].breakdown.lineTotal) index = i;
+    const net = netOf(i);
+    const best = netOf(index);
+    if (
+      net < best ||
+      (net === best && priced[i].breakdown.lineTotal < priced[index].breakdown.lineTotal)
+    ) {
+      index = i;
+    }
   }
-  const lowest = priced[index].breakdown.lineTotal;
+  const lowest = netOf(index);
 
   const tiedCountdowns = priced
-    .filter((pricing) => pricing.breakdown.lineTotal === lowest)
+    .filter((_, i) => netOf(i) === lowest)
     .map((pricing) => pricing.breakdown.minutesUntilNextCharge);
   // A PRORATA rate rises every minute (null - no countdown). The lowest price holds until
   // the last tied rate rises, so a tied rate with a countdown wins over one without.
@@ -662,13 +713,22 @@ export function multiChildPercentage(tiers: MultiChildTier[], childCount: number
   return percentage;
 }
 
-type CountableLine = { kind?: string | null; quantity?: number; playSessionId?: unknown; lineTotal: number };
+type CountableLine = {
+  kind?: string | null;
+  quantity?: number;
+  playSessionId?: unknown;
+  lineTotal: number;
+  multiChildDiscountEligible?: boolean | null;
+};
 
 /**
  * Children playing on a bill, for the multi-child discount: a ticket line counts its
  * children (`quantity`, several on a family ticket), a flat PLAY line counts one child -
  * the same rule `CHILDREN_ON_BILL` reports by. Group visits (negotiated rate) and products
  * count nobody, since the discount is on play time only.
+ *
+ * A child on a package excluded from the discount still counts: the tier is the size of
+ * the family, and only `playBase` leaves the excluded play time out.
  */
 export function playChildrenOnItems(items: CountableLine[]): number {
   return items.reduce((count, item) => {
@@ -678,10 +738,15 @@ export function playChildrenOnItems(items: CountableLine[]): number {
   }, 0);
 }
 
-/** What the multi-child discount is a percentage of: the PLAY lines, after best price. */
+/**
+ * What the multi-child discount is a percentage of: the PLAY lines, after best price,
+ * except those charged under a package excluded from the discount.
+ */
 export function playBase(items: CountableLine[]): number {
   return sumMinorUnits(
-    items.filter((item) => resolveItemKind(item) === BillItemKind.PLAY).map((item) => item.lineTotal),
+    items
+      .filter((item) => resolveItemKind(item) === BillItemKind.PLAY && isMultiChildDiscountEligible(item))
+      .map((item) => item.lineTotal),
   );
 }
 

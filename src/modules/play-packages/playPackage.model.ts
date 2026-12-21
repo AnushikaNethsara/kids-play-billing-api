@@ -39,6 +39,14 @@ export interface PlayPackageDocument {
    * Stored trimmed and lower-cased, so "Standard" and "standard " are one group.
    */
   priceGroup: string | null;
+  /**
+   * Whether the multi-child ("family") discount applies to play time charged under this
+   * package - see docs/multi-child-discount.md. Snapshotted onto every ticket at check-in,
+   * like the price. Children on an excluded package still count toward the family size;
+   * only their play time is charged in full. True by default, and absent (so true) on
+   * packages saved before the setting existed.
+   */
+  multiChildDiscountEligible: boolean;
   isActive: boolean;
   description: string;
   sortOrder: number;
@@ -64,6 +72,7 @@ const playPackageSchema = new Schema<PlayPackageDocument>(
     graceMinutes: { type: Number, default: 0, min: 0 },
     tieredPricing: { type: tieredPricingSchema, default: null },
     priceGroup: { type: String, default: null },
+    multiChildDiscountEligible: { type: Boolean, default: true },
     isActive: { type: Boolean, default: true },
     description: { type: String, default: '' },
     sortOrder: { type: Number, default: 0 },

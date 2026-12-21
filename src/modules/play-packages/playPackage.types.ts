@@ -20,6 +20,8 @@ export interface PlayPackagePublic {
   tieredPricing: TieredPricing | null;
   /** Best-price group; null when the package is compared with nothing. */
   priceGroup: string | null;
+  /** Whether the family (multi-child) discount applies to play time on this package. */
+  multiChildDiscountEligible: boolean;
   isActive: boolean;
   description: string;
   sortOrder: number;
@@ -37,6 +39,7 @@ export interface CreatePlayPackageInput {
   graceMinutes?: number;
   tieredPricing?: TieredPricingInput;
   priceGroup?: string | null;
+  multiChildDiscountEligible?: boolean;
   description?: string;
   sortOrder?: number;
 }
@@ -49,6 +52,7 @@ export interface UpdatePlayPackageInput {
   graceMinutes?: number;
   tieredPricing?: TieredPricingInput;
   priceGroup?: string | null;
+  multiChildDiscountEligible?: boolean;
   description?: string;
   sortOrder?: number;
 }

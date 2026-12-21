@@ -38,6 +38,7 @@ import {
   calculateBillTotals,
   checkoutTimeOf,
   isDiscountAboveThreshold,
+  isMultiChildDiscountEligible,
   multiChildPercentage,
   playChildrenOnItems,
   priceGroupVisit,
@@ -132,6 +133,7 @@ function toPublicItem(item: BillItemSubdocument): BillItemPublic {
     chosenPlayPackageId: item.chosenPlayPackageId ? item.chosenPlayPackageId.toString() : null,
     chosenPackageName: item.chosenPackageName ?? null,
     chosenLineTotal: item.chosenLineTotal ?? null,
+    multiChildDiscountEligible: isMultiChildDiscountEligible(item),
   };
 }
 
@@ -354,6 +356,8 @@ async function buildItemSnapshots(
       // Flat-price path: no session backs these items, and if an admin has since switched
       // this package to block pricing, that must not follow the line here.
       ...NO_SESSION,
+      // After NO_SESSION, which knows nothing of the package. Snapshotted like the price.
+      multiChildDiscountEligible: isMultiChildDiscountEligible(pkg),
     });
   }
 
@@ -543,33 +547,49 @@ export const billService = {
     // would have cost - read back when its bill line is built.
     const charged = new Map<string, { rate: NamedSessionRate; switched: boolean; chosenLineTotal: number }>();
 
-    try {
-      for (const ticketCode of ticketCodes) {
-        const session = await playSessionRepository.findByTicketCode(ticketCode);
-        if (!session) {
-          throw new NotFoundError(`No ticket found for code ${ticketCode}`);
-        }
-        if (session.status === PlaySessionStatus.VOIDED) {
-          throw new InvalidStateError(`Ticket ${ticketCode} was voided and cannot be checked out`);
-        }
-        if (session.status !== PlaySessionStatus.ACTIVE) {
-          throw new InvalidStateError(`Ticket ${ticketCode} has already been checked out`);
-        }
-        if (checkOutAt.getTime() <= session.checkInAt.getTime()) {
-          throw new ValidationError(
-            `Check-out time must be after the check-in time for ticket ${ticketCode}`,
-          );
-        }
+    // Every ticket is read and checked before any is claimed, because best price needs the
+    // bill's family-discount percentage, and that depends on every child on the bill.
+    const sessions: { ticketCode: string; session: PlaySessionHydrated }[] = [];
+    for (const ticketCode of ticketCodes) {
+      const session = await playSessionRepository.findByTicketCode(ticketCode);
+      if (!session) {
+        throw new NotFoundError(`No ticket found for code ${ticketCode}`);
+      }
+      if (session.status === PlaySessionStatus.VOIDED) {
+        throw new InvalidStateError(`Ticket ${ticketCode} was voided and cannot be checked out`);
+      }
+      if (session.status !== PlaySessionStatus.ACTIVE) {
+        throw new InvalidStateError(`Ticket ${ticketCode} has already been checked out`);
+      }
+      if (checkOutAt.getTime() <= session.checkInAt.getTime()) {
+        throw new ValidationError(
+          `Check-out time must be after the check-in time for ticket ${ticketCode}`,
+        );
+      }
+      sessions.push({ ticketCode, session });
+    }
 
+    // The family-discount percentage this bill will get. Every child counts, whichever
+    // package they end up charged under, so it is fixed before any rate is picked - the
+    // same count `priceDraft` makes from the finished lines (one per child on each ticket).
+    const billPercentage = multiChildPercentage(
+      resolveMultiChildTiers(settings),
+      sessions.reduce((count, { session }) => count + resolveChildCount(session), 0),
+    );
+
+    try {
+      for (const { ticketCode, session } of sessions) {
         // The same call the live quote makes, so what the cashier was shown a moment ago
         // and what is actually billed cannot come from two different implementations.
         // Best price: the cheapest of the chosen package and the comparable packages
-        // frozen onto the ticket at check-in; just the chosen one when there are none.
+        // frozen onto the ticket at check-in, after the family discount; just the chosen
+        // one when there are none.
         const { billedMinutes, breakdown, index, rate, chosenLineTotal } = priceSessionBestOf({
           checkInAt: session.checkInAt,
           checkOutAt,
           rates: resolveSessionRates(session),
           minimumBillableMinutes,
+          multiChildPercentage: billPercentage,
         });
         const switched = index !== 0;
 
@@ -623,6 +643,8 @@ export const billService = {
           chosenPlayPackageId: switched ? session.playPackageId : null,
           chosenPackageName: switched ? session.packageName : null,
           chosenLineTotal: switched ? chosenLineTotal : null,
+          // The package charged decides, exactly as it decides the name on the receipt.
+          multiChildDiscountEligible: rate.multiChildDiscountEligible,
           productId: null,
           visitAt: null,
           visitMinutes: null,

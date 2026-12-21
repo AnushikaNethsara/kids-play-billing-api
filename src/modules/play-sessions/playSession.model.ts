@@ -9,6 +9,7 @@ import {
   resolveTieredPricing,
   tieredPricingSchema,
 } from '../play-packages/tieredPricing.schema';
+import { isMultiChildDiscountEligible } from '../bills/billCalculator';
 
 /**
  * A product sold onto a child who is playing - socks, typically handed over at the gate.
@@ -46,6 +47,12 @@ export interface SessionAlternativeRate {
   pricingMode: SessionPricingMode;
   graceMinutes: number;
   tieredPricing: TieredPricing | null;
+  /**
+   * Whether the multi-child discount applies when this rate is charged, as the package
+   * said at check-in. Absent on tickets from before the setting; read through
+   * `isMultiChildDiscountEligible`, where absent means eligible.
+   */
+  multiChildDiscountEligible?: boolean;
 }
 
 export interface PlaySessionDocument {
@@ -91,6 +98,11 @@ export interface PlaySessionDocument {
   graceMinutes: number;
   /** The hourly rates, overtime and rounding. Set only on a TIERED_HOURLY session. */
   tieredPricing: TieredPricing | null;
+  /**
+   * Whether the multi-child discount applies to the chosen package, frozen at check-in
+   * with its price. Absent on tickets from before the setting, which means eligible.
+   */
+  multiChildDiscountEligible?: boolean;
   /**
    * The other packages in the chosen package's best-price group, as they were at
    * check-in. Checkout charges whichever of these and the chosen rate is cheapest.
@@ -189,6 +201,8 @@ const sessionAlternativeRateSchema = new Schema<SessionAlternativeRate>(
     },
     graceMinutes: { type: Number, default: 0, min: 0 },
     tieredPricing: { type: tieredPricingSchema, default: null },
+    // No default: a missing value is read as eligible, so an old ticket is never changed.
+    multiChildDiscountEligible: { type: Boolean },
   },
   { _id: false },
 );
@@ -216,6 +230,7 @@ const playSessionSchema = new Schema<PlaySessionDocument>(
     },
     graceMinutes: { type: Number, default: 0, min: 0 },
     tieredPricing: { type: tieredPricingSchema, default: null },
+    multiChildDiscountEligible: { type: Boolean },
     alternativeRates: { type: [sessionAlternativeRateSchema], default: [] },
 
     customerId: { type: Schema.Types.ObjectId, ref: 'Customer', default: null },
@@ -307,6 +322,8 @@ export function resolveSessionRate(
 export type NamedSessionRate = ReturnType<typeof resolveSessionRate> & {
   playPackageId: Types.ObjectId;
   packageName: string;
+  /** Resolved: true unless the snapshot says false. */
+  multiChildDiscountEligible: boolean;
 };
 
 /**
@@ -316,18 +333,25 @@ export type NamedSessionRate = ReturnType<typeof resolveSessionRate> & {
  */
 export function resolveSessionRates(
   session: Pick<PlaySessionDocument, 'playPackageId' | 'packageName' | 'unitPrice' | 'rateDurationMinutes'> &
-    Partial<Pick<PlaySessionDocument, 'pricingMode' | 'graceMinutes' | 'tieredPricing' | 'alternativeRates'>>,
+    Partial<
+      Pick<
+        PlaySessionDocument,
+        'pricingMode' | 'graceMinutes' | 'tieredPricing' | 'alternativeRates' | 'multiChildDiscountEligible'
+      >
+    >,
 ): [NamedSessionRate, ...NamedSessionRate[]] {
   const chosen: NamedSessionRate = {
     ...resolveSessionRate(session),
     playPackageId: session.playPackageId,
     packageName: session.packageName,
+    multiChildDiscountEligible: isMultiChildDiscountEligible(session),
   };
   const alternatives = (session.alternativeRates ?? []).map(
     (alternative): NamedSessionRate => ({
       ...resolveSessionRate(alternative),
       playPackageId: alternative.playPackageId,
       packageName: alternative.packageName,
+      multiChildDiscountEligible: isMultiChildDiscountEligible(alternative),
     }),
   );
   return [chosen, ...alternatives];

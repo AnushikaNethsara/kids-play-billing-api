@@ -16,6 +16,7 @@ export const playPackageRepository = {
     graceMinutes: number;
     tieredPricing: TieredPricing | null;
     priceGroup: string | null;
+    multiChildDiscountEligible: boolean;
     description: string;
     sortOrder: number;
     createdBy: string;

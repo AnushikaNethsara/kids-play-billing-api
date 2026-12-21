@@ -189,6 +189,12 @@ export interface BillItemPublic {
   chosenPlayPackageId: string | null;
   chosenPackageName: string | null;
   chosenLineTotal: number | null;
+  /**
+   * PLAY lines: whether the family discount applied to this line's play time. False when
+   * the package charged is excluded from it. Always true on GROUP and PRODUCT lines,
+   * which the discount never touches either way.
+   */
+  multiChildDiscountEligible: boolean;
 }
 
 export interface BillPublic {

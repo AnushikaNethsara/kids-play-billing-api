@@ -75,6 +75,15 @@ router.use(authenticate);
  *                 description: >
  *                   Best-price group. Active packages in the same group are compared at
  *                   checkout and the cheapest is charged. Blank or null compares nothing.
+ *               multiChildDiscountEligible:
+ *                 type: boolean
+ *                 default: true
+ *                 description: >
+ *                   Whether the family (multi-child) discount applies to play time on this
+ *                   package. Frozen onto each ticket at check-in. Children on an excluded
+ *                   package still count toward the family size. Best price compares
+ *                   packages after the discount, so excluding one never makes a family pay
+ *                   more than the cheapest discounted option.
  *               description: { type: string }
  *               sortOrder: { type: integer }
  *     responses:

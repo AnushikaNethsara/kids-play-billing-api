@@ -28,6 +28,7 @@ import { AuditAction, AuditEntityType } from '../../common/constants/auditAction
 import { buildPaginationMeta } from '../../common/utils/pagination';
 import type { AuthenticatedUser } from '../../common/types/express';
 import { BillModel } from '../bills/bill.model';
+import { isMultiChildDiscountEligible } from '../bills/billCalculator';
 
 function toPublic(pkg: PlayPackageHydrated): PlayPackagePublic {
   return {
@@ -39,6 +40,7 @@ function toPublic(pkg: PlayPackageHydrated): PlayPackagePublic {
     graceMinutes: resolveGraceMinutes(pkg),
     tieredPricing: resolveTieredPricing(pkg),
     priceGroup: pkg.priceGroup ?? null,
+    multiChildDiscountEligible: isMultiChildDiscountEligible(pkg),
     isActive: pkg.isActive,
     description: pkg.description,
     sortOrder: pkg.sortOrder,
@@ -102,6 +104,7 @@ export const playPackageService = {
       graceMinutes,
       tieredPricing,
       priceGroup: input.priceGroup ?? null,
+      multiChildDiscountEligible: input.multiChildDiscountEligible ?? true,
       description: input.description ?? '',
       sortOrder: input.sortOrder ?? 0,
       createdBy: actor.id,
@@ -165,7 +168,10 @@ export const playPackageService = {
       (input.pricingMode !== undefined && input.pricingMode !== resolvePricingMode(pkg)) ||
       (input.graceMinutes !== undefined && input.graceMinutes !== resolveGraceMinutes(pkg)) ||
       (nextTieredPricing !== undefined &&
-        !sameTieredPricing(nextTieredPricing, resolveTieredPricing(pkg)));
+        !sameTieredPricing(nextTieredPricing, resolveTieredPricing(pkg))) ||
+      // Turning the family discount on or off changes what a family pays, too.
+      (input.multiChildDiscountEligible !== undefined &&
+        input.multiChildDiscountEligible !== isMultiChildDiscountEligible(pkg));
 
     if (input.pricingMode !== undefined && input.pricingMode !== resolvePricingMode(pkg)) {
       assertTieredPricingEnabled(input.pricingMode);
@@ -185,6 +191,9 @@ export const playPackageService = {
       pkg.price = mergedTiered.hourlyRates[0];
     }
     if (input.priceGroup !== undefined) pkg.priceGroup = input.priceGroup;
+    if (input.multiChildDiscountEligible !== undefined) {
+      pkg.multiChildDiscountEligible = input.multiChildDiscountEligible;
+    }
     if (input.description !== undefined) pkg.description = input.description;
     if (input.sortOrder !== undefined) pkg.sortOrder = input.sortOrder;
     pkg.updatedBy = new Types.ObjectId(actor.id);
